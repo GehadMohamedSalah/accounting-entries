@@ -494,7 +494,7 @@
                             continue;
                         }
 
-                        const docTypeLabel = docTypeRaw ? docTypeRaw.toString().trim() : 'فاتورة';
+                        const docTypeLabel = docTypeRaw == 'فاتورة' || docTypeRaw == 'اشعار دائن' ? docTypeRaw.toString().trim() : 'فاتورة';
                         const description = `${docTypeLabel} رقم ${internalId}`;
                         let addedRowsForThisInvoice = 0;
 
