@@ -482,11 +482,11 @@
 
                         const issueDate = formatDate(getValByNames(rowArr, ['تاريخ الإصدار', 'تاريخ الاصدار']));
                         const internalId = getValByNames(rowArr, ['الرقم الداخلى', 'الرقم الداخلي']);
-                        const docType = getValByNames(rowArr, ['نوع المستند']);
+                        const docTypeRaw = getValByNames(rowArr, ['نوع المستند']);
+                        const normDocType = normalizeArabic(docTypeRaw);
 
                         const invoiceVal = parseNumber(getValByNames(rowArr, ['قيمة الفاتورة']));
                         const vatVal = parseNumber(getValByNames(rowArr, ['ضريبة القيمة المضافة', 'ضريبة القيمة المضافه']));
-                        const invoiceDiscount = parseNumber(getValByNames(rowArr, ['خصم الفاتورة', 'خصم الفاتوره']));
                         const withholdingTax = parseNumber(getValByNames(rowArr, ['الخصم تحت حساب الضريبة', 'الخصم تحت حساب الضريبه', 'الخصم تحت الحساب']));
                         const totalInvoice = parseNumber(getValByNames(rowArr, ['إجمالى الفاتورة', 'إجمالي الفاتورة', 'اجمالي الفاتورة', 'اجمالى الفاتورة']));
 
@@ -494,7 +494,8 @@
                             continue;
                         }
 
-                        const description = `${entryType} فاتوره رقم ${internalId}`;
+                        const docTypeLabel = docTypeRaw ? docTypeRaw.toString().trim() : 'فاتورة';
+                        const description = `${docTypeLabel} رقم ${internalId}`;
                         let addedRowsForThisInvoice = 0;
 
                         const addNewRow = (amount, moveType, accountName) => {
@@ -503,7 +504,7 @@
                             generatedData.push({
                                 'التاريخ': issueDate,
                                 'رقم المستند': internalId,
-                                'نوع المستند': docType,
+                                'نوع المستند': docTypeLabel,
                                 'رقم القيد': currentEntryNum,
                                 'مدين': moveType === 'من حـ / ' ? cleanAmount : 0,
                                 'دائن': moveType === '     الى حـ / ' ? cleanAmount : 0,
@@ -515,13 +516,18 @@
                             addedRowsForThisInvoice++;
                         };
 
-                        if (invoiceDiscount > 0) {
+                        if (normDocType === 'مصروف') {
+                            addNewRow(totalInvoice, 'من حـ / ', 'المصاريف_العموميه');
+                            addNewRow(totalInvoice, '     الى حـ / ', 'النقديه');
+                        } else if (normDocType === 'اشعار دائن') {
                             if (entryType === 'مشتريات') {
-                                addNewRow(totalInvoice, 'من حـ / ', 'المشتريات');
-                                addNewRow(totalInvoice, '     الى حـ / ', 'الموردون');
+                                addNewRow(totalInvoice, 'من حـ / ', 'الموردون');
+                                addNewRow(invoiceVal, '     الى حـ / ', 'مردودات_المشتريات');
+                                addNewRow(vatVal, '     الى حـ / ', 'ضريبة_القيمة_المضافه');
                             } else {
-                                addNewRow(totalInvoice, 'من حـ / ', 'العملاء');
-                                addNewRow(totalInvoice, '     الى حـ / ', 'المبيعات');
+                                addNewRow(invoiceVal, 'من حـ / ', 'مردودات_المبيعات');
+                                addNewRow(vatVal, 'من حـ / ', 'ضريبة_القيمة_المضافه');
+                                addNewRow(totalInvoice, '     الى حـ / ', 'العملاء');
                             }
                         } else {
                             if (entryType === 'مشتريات') {
@@ -538,12 +544,10 @@
                         }
 
                         if (addedRowsForThisInvoice > 0) {
-                            // استخراج صفوف الفاتورة الحالية فقط للتحقق من توازن المدين والدائن
                             const invoiceRows = generatedData.slice(-addedRowsForThisInvoice);
                             const totalDebit = invoiceRows.reduce((sum, item) => sum + item['مدين'], 0);
                             const totalCredit = invoiceRows.reduce((sum, item) => sum + item['دائن'], 0);
 
-                            // التحقق من وجود فرق (مع مراعاة دقة الكسور العشرية البسيطة في JavaScript)
                             const isUnbalanced = Math.abs(totalDebit - totalCredit) > 0.0001;
 
                             invoiceRows.forEach(item => {
@@ -601,9 +605,6 @@
         function downloadExcel() {
             if (generatedData.length === 0) return;
 
-            // تجهيز مصفوفة البيانات بالأعمدة المطلوبة بالترتيب الصحيح (A إلى J)
-            // A: التاريخ | B: رقم المستند | C: نوع المستند | D: رقم القيد
-            // E: مدين | F: دائن | G: فارغ (أو فراغ بين الأعمدة حسب ترتيبك: E مدين، F دائن، H قيمة الحركة، I نوع الحركة)
             const headers = [
                 'التاريخ',              // A
                 'رقم المستند',          // B
@@ -611,7 +612,7 @@
                 'رقم القيد',            // D
                 'مدين',                 // E
                 'دائن',                 // F
-                '',                     // G (عمود فاصل حتى تطابق قيمة الحركة العمود H ونوع الحركة العمود I)
+                '',                     // G
                 'قيمة الحركة',          // H
                 'نوع الحركة',           // I
                 'اسم الحساب الرئيسي',   // J
@@ -626,8 +627,8 @@
                     row['رقم المستند'],
                     row['نوع المستند'],
                     row['رقم القيد'],
-                    0, // سيتم استبدالها بمعادلة المدين في الخطوة التالية
-                    0, // سيتم استبدالها بمعادلة الدائن في الخطوة التالية
+                    0,
+                    0,
                     '',
                     row['قيمة الحركة'],
                     row['نوع الحركة'],
@@ -638,9 +639,8 @@
 
             const newWorksheet = XLSX.utils.aoa_to_sheet(aoa);
 
-            // إضافة المعادلات الديناميكية لكل صف في العمود E (مدين) والعمود F (دائن)
             for (let i = 0; i < generatedData.length; i++) {
-                const excelRow = i + 2; // الصف الأول هو العناوين، والبيانات تبدأ من الصف 2
+                const excelRow = i + 2;
                 const debitCellRef = `E${excelRow}`;
                 const creditCellRef = `F${excelRow}`;
 
@@ -655,34 +655,30 @@
                 };
             }
 
-            // وضع القيم المرجعية في R3 و R4 لكي تعمل المعادلات مباشرة عند فتح الملف
             newWorksheet['R3'] = {t: 's', v: 'من حـ / '};
             newWorksheet['R4'] = {t: 's', v: '     الى حـ / '};
 
-            // تحديث نطاق الورقة ليشمل العمود R
             const range = XLSX.utils.decode_range(newWorksheet['!ref']);
-            if (range.e.c < 17) range.e.c = 17; // العمود R هو رقم 17 (بدءاً من 0)
+            if (range.e.c < 17) range.e.c = 17;
             if (range.e.r < 3) range.e.r = 3;
             newWorksheet['!ref'] = XLSX.utils.encode_range(range);
 
-            // ضبط اتجاه الورقة (Page Layout Right-to-Left)
             newWorksheet['!views'] = [{rightToLeft: true}];
 
-            // ضبط عرض الأعمدة
             newWorksheet['!cols'] = [
-                {wch: 12}, // A: التاريخ
-                {wch: 15}, // B: رقم المستند
-                {wch: 14}, // C: نوع المستند
-                {wch: 12}, // D: رقم القيد
-                {wch: 14}, // E: مدين
-                {wch: 14}, // F: دائن
-                {wch: 4}, // G: فاصل
-                {wch: 16}, // H: قيمة الحركة
-                {wch: 14}, // I: نوع الحركة
-                {wch: 24}, // J: اسم الحساب الرئيسي
-                {wch: 28}, // K: شرح القيد
+                {wch: 12},
+                {wch: 15},
+                {wch: 14},
+                {wch: 12},
+                {wch: 14},
+                {wch: 14},
+                {wch: 4},
+                {wch: 16},
+                {wch: 14},
+                {wch: 24},
+                {wch: 28},
                 {wch: 8}, {wch: 8}, {wch: 8}, {wch: 8}, {wch: 8}, {wch: 8},
-                {wch: 14}  // R: المرجع ($R$3, $R$4)
+                {wch: 14}
             ];
 
             const newWorkbook = XLSX.utils.book_new();
